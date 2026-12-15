@@ -1,0 +1,7 @@
+enable_language(OBJCXX)
+add_library(MeetHubCEF SHARED MeetHubCEF.mm)
+target_include_directories(MeetHubCEF PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(MeetHubCEF PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES OUTPUT_NAME MeetHubCEF)
+target_compile_options(MeetHubCEF PRIVATE -fobjc-arc)
+target_compile_definitions(MeetHubCEF PRIVATE CEF_USE_SANDBOX)
+target_link_libraries(MeetHubCEF PRIVATE libcef_dll_wrapper ${CEF_STANDARD_LIBS})
