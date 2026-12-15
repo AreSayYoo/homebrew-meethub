@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>MeetHub</string>
 <key>CFBundleDisplayName</key><string>MeetHub</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>MeetHub reads your calendar to display your agenda and meeting links. It does not change events.</string>
 <key>NSCameraUsageDescription</key><string>Allow video in meetings you choose to open in the experimental browser.</string>

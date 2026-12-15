@@ -1,4 +1,4 @@
-# MeetHub 0.2
+# MeetHub 0.3
 
 A native SwiftUI meeting launcher for macOS 14+. No external dependencies, API keys or backend.
 
@@ -16,13 +16,14 @@ A native SwiftUI meeting launcher for macOS 14+. No external dependencies, API k
 - Optional meeting reminders (1, 5, 10, 15, or 30 minutes before a linked meeting). Enable notifications in Settings; titles hidden by default. Reminders cover the next seven days, up to 32 requests; keep the app running to refresh the schedule.
 - Menu bar quick access; calendar changes and periodic refresh.
 - Extracts recognizable HTTPS meeting links from event location, notes and URL fields. Unrecognized links are accepted through Quick Join or the explicit event URL field. Some invite formats, link wrappers and private provider metadata may not be detected.
-- Default Join action hands the URL to macOS; depending on provider and system configuration, opens a native app or default browser (e.g. Dia). No claim of universal provider compatibility.
+- Dedicated Chrome/Edge app-mode windows launch through an installed browser using its existing profile. Automatic chooses Chrome/Edge for Meet and Teams when available, otherwise the macOS default. Configure a preference per provider, or override from any join menu. Browser startup failures fall back to the default app; provider-specific errors after launch still require manual fallback. Chrome/Edge are optional and not bundled. App mode is a separate browser window, not embedded in MeetHub; sign-in, call and screen-sharing behavior depend on the provider and browser. URLs may be visible to local process inspection when launching app mode.
+- Optional local launch history, searchable notes and action items, and individual/all history deletion. Enable in Settings. History records accepted launch requests, not attendance or duration; embedded-browser opens are not logged. Command-Shift-M joins the next meeting while MeetHub is active.
 - Paste a link manually, save a room, copy or delete it. Only HTTPS URLs are accepted.
 - Experimental browser uses WKWebView and a nonpersistent website data store. Provider sign-in, popups, screen sharing and calling may fail; choose Open externally or Chrome, Safari or Edge from the join menu. The experimental browser offers reload and navigation error reporting. Camera/microphone requests prompt the user. No recording.
 
 ## Privacy
 
-No telemetry or uploads by MeetHub itself. Meeting providers receive normal network traffic when opened. Calendar events are not persisted by the app. Saved rooms (including potentially sensitive meeting passcodes) are stored in `~/Library/Application Support/MeetHub/rooms.json` with owner-only file permissions, not encrypted. Delete saved rooms when no longer needed. Do not connect work accounts or save confidential links on a personal device without permission. If your calendar exists only on a remote Windows machine, this app cannot read it directly; account sync to macOS is necessary.
+No telemetry or uploads by MeetHub itself. Meeting providers receive normal network traffic when opened. Calendar events are not persisted wholesale by the app. Opt-in history stores titles, providers, launch timestamps/modes and manually entered notes in history.json alongside rooms.json, with owner-only permissions (not encryption). Avoid storing confidential notes on an unauthorized device. Browser profile data is controlled by Chrome or Edge. Saved rooms (including potentially sensitive meeting passcodes) are stored in `~/Library/Application Support/MeetHub/rooms.json` with owner-only file permissions, not encrypted. Delete saved rooms when no longer needed. Do not connect work accounts or save confidential links on a personal device without permission. If your calendar exists only on a remote Windows machine, this app cannot read it directly; account sync to macOS is necessary.
 
 ## Development
 
@@ -32,7 +33,7 @@ Open `Package.swift` in Xcode or the folder in your preferred editor. Build usin
 - `Sources/MeetHubCore/MeetingLink.swift`: provider detection and link extraction.
 - `Tests/MeetHubTests`: parser tests.
 
-Future work: calendar filtering, Keychain-backed saved links, provider-specific join options, and calendar creation/editing if desired.
+Future work: calendar filtering, Keychain-backed saved links, global shortcut and preflight audio/video checks.
 
 ## Publish to GitHub and Homebrew
 
@@ -40,6 +41,8 @@ This project doubles as a Homebrew tap (`homebrew-meethub`). On your Mac, instal
 
 Install using `brew install --cask YOUR_GITHUB_USERNAME/meethub/meethub`. The build is ad-hoc signed, not notarized. macOS may require you to explicitly approve opening your own build via System Settings > Privacy & Security. No security protections are disabled by the script. To publish a new version, increment the app version in Info.plist, commit intended changes and rerun the publishing script. Do not change a published release archive in place.
 
-## Upgrade from 0.1
+## Upgrade
 
-Once the v0.2 release is published, use `brew update` and `brew upgrade --cask meethub`. The bundle identifier and local room storage have not changed.
+Once the v0.3 release is published, use `brew update` and `brew upgrade --cask meethub`. The bundle identifier and local room storage have not changed.
+
+GitHub Actions automatically runs tests, builds the Apple Silicon application, publishes the release ZIP and commits the matching Homebrew cask when a new version is pushed to main. See the Actions tab before upgrading.

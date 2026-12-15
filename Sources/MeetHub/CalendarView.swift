@@ -62,7 +62,7 @@ struct CalendarWorkspace: View {
                         Text([event.calendar, event.link?.provider.rawValue].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let link = event.link { JoinButtons(link: link) }
+                    if let link = event.link { JoinButtons(link: link, title: event.title) }
                 }.padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             }
         }

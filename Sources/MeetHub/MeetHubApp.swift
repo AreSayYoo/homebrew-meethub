@@ -28,6 +28,13 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
 @MainActor final class Hub: ObservableObject {
     private let store = EKEventStore()
     private let reminders = ReminderScheduler()
+    let meetingLog = MeetingLog()
+    @Published var joinPreferences: [String: String] = UserDefaults.standard.dictionary(forKey: "joinPreferences") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(joinPreferences, forKey: "joinPreferences") }
+    }
+    @Published var historyEnabled = UserDefaults.standard.bool(forKey: "historyEnabled") {
+        didSet { UserDefaults.standard.set(historyEnabled, forKey: "historyEnabled") }
+    }
     private var subscriptions = Set<AnyCancellable>()
     @Published var events: [AgendaEvent] = []
     @Published var gridEvents: [AgendaEvent] = []
@@ -127,17 +134,70 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storage.path)
         } catch { self.error = error.localizedDescription }
     }
-    func launch(_ link: MeetingLink) {
-        if !NSWorkspace.shared.open(link.url) { error = "Unable to open the meeting link." }
+    func preference(for provider: Provider) -> JoinMode {
+        JoinMode(rawValue: joinPreferences[provider.rawValue] ?? "") ?? .automatic
     }
-    func launch(_ link: MeetingLink, browser: String) {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser) else {
-            error = "That browser is not installed. Use the default Join button instead."
+    func setPreference(_ mode: JoinMode, for provider: Provider) {
+        joinPreferences[provider.rawValue] = mode.rawValue
+    }
+    func launch(_ link: MeetingLink, title: String = "", mode: JoinMode? = nil) {
+        guard MeetingLink(url: link.url) != nil else { error = "Invalid HTTPS meeting link."; return }
+        let workspace = NSWorkspace.shared
+        let available = Set(JoinMode.allCases.compactMap { choice in
+            choice.bundleIdentifier.flatMap { workspace.urlForApplication(withBundleIdentifier: $0) != nil ? $0 : nil }
+        })
+        let preferred = mode ?? preference(for: link.provider)
+        let resolved = preferred.resolved(for: link.provider, available: available)
+        if resolved != preferred && preferred != .automatic {
+            error = "Preferred browser is unavailable. Opening with your default app."
+        }
+        if resolved == .system {
+            if workspace.open(link.url) { recordLaunch(link, title: title, mode: resolved) }
+            else { error = "Unable to open the meeting link." }
             return
         }
-        NSWorkspace.shared.open([link.url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, failure in
-            if failure != nil { Task { @MainActor in self.error = "Unable to open the selected browser." } }
+        guard let bundle = resolved.bundleIdentifier, let appURL = workspace.urlForApplication(withBundleIdentifier: bundle) else {
+            error = "Preferred browser is unavailable. Opening with your default app."
+            launch(link, title: title, mode: .system)
+            return
         }
+        if resolved.isDedicated {
+            guard let executable = Bundle(url: appURL)?.executableURL,
+                  let args = resolved.arguments(for: link.url) else {
+                error = "Could not locate browser executable. Opening with your default app."
+                launch(link, title: title, mode: .system)
+                return
+            }
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = args
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                recordLaunch(link, title: title, mode: resolved)
+            } catch {
+                self.error = "Could not start dedicated window. Opening with your default app."
+                launch(link, title: title, mode: .system)
+            }
+            return
+        }
+        workspace.open([link.url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, failure in
+            Task { @MainActor in
+                if failure != nil {
+                    self.error = "Could not open selected browser. Opening with your default app."
+                    self.launch(link, title: title, mode: .system)
+                } else { self.recordLaunch(link, title: title, mode: resolved) }
+            }
+        }
+    }
+    func launch(_ link: MeetingLink, browser: String, title: String = "") {
+        let mode: JoinMode = browser == "com.google.Chrome" ? .chrome : browser == "com.microsoft.edgemac" ? .edge : .safari
+        launch(link, title: title, mode: mode)
+    }
+    private func recordLaunch(_ link: MeetingLink, title: String, mode: JoinMode) {
+        guard historyEnabled else { return }
+        meetingLog.record(title: title.isEmpty ? link.provider.rawValue : title, provider: link.provider, mode: mode)
     }
 }
 
@@ -147,6 +207,13 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
         WindowGroup("MeetHub", id: "dashboard") {
             Dashboard().environmentObject(hub).frame(minWidth: 780, minHeight: 520)
         }.defaultSize(width: 1000, height: 680)
+        .commands {
+            CommandMenu("Meetings") {
+                Button("Join next meeting") {
+                    if let event = hub.next, let link = event.link { hub.launch(link, title: event.title) }
+                }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(hub.next?.link == nil)
+            }
+        }
         MenuBarExtra {
             MenuPanel().environmentObject(hub)
         } label: {
@@ -160,10 +227,10 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
 }
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", calendar = "Calendar", saved = "Saved rooms", settings = "Settings"
+    case overview = "Overview", calendar = "Calendar", saved = "Saved rooms", history = "History", settings = "Settings"
     var id: Self { self }
     var icon: String {
-        switch self { case .overview: return "rectangle.grid.1x2"; case .calendar: return "calendar"; case .saved: return "bookmark"; case .settings: return "gearshape" }
+        switch self { case .overview: return "rectangle.grid.1x2"; case .calendar: return "calendar"; case .saved: return "bookmark"; case .history: return "clock.arrow.circlepath"; case .settings: return "gearshape" }
     }
 }
 struct Dashboard: View {
@@ -216,12 +283,15 @@ struct Dashboard: View {
                                 Image(systemName: room.link.provider.symbol).foregroundStyle(.indigo)
                                 VStack(alignment: .leading) { Text(room.name).font(.headline); Text(room.link.provider.rawValue).font(.caption).foregroundStyle(.secondary) }
                                 Spacer()
-                                JoinButtons(link: room.link)
+                                JoinButtons(link: room.link, title: room.name)
                                 Button(role: .destructive) { hub.remove(room.id) } label: { Image(systemName: "trash") }.help("Delete saved room")
                             }.padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                         }
+                    case .history:
+                        MeetingHistoryView(log: hub.meetingLog)
                     case .settings:
                         permission
+                        JoinPreferencesView()
                         Text("Meeting reminders").font(.title2.bold())
                         VStack(alignment: .leading, spacing: 10) {
                             Picker("Remind me before meetings", selection: $hub.reminderMinutes) {
@@ -258,7 +328,7 @@ struct Dashboard: View {
             Text("UP NEXT  /  \(hub.countdown(event).uppercased())").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
             Text(event.title).font(.title.bold())
             Text("\(event.start.formatted(date: .abbreviated, time: .shortened))  ·  \(event.link?.provider.rawValue ?? event.calendar)").foregroundStyle(.white.opacity(0.8))
-            if let link = event.link { JoinButtons(link: link).tint(.white).foregroundStyle(.white) }
+            if let link = event.link { JoinButtons(link: link, title: event.title).tint(.white).foregroundStyle(.white) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
             .background(LinearGradient(colors: [.indigo, .purple.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(.white)
     }
@@ -272,7 +342,7 @@ struct Dashboard: View {
             let link = MeetingLink(text: input)
             if let link { Label(link.provider.rawValue + " · " + (link.url.host ?? ""), systemImage: link.provider.symbol).font(.caption).foregroundStyle(.secondary) }
             HStack {
-                if let link { JoinButtons(link: link) } else { Button("Join") {}.disabled(true) }
+                if let link { JoinButtons(link: link, title: roomName) } else { Button("Join") {}.disabled(true) }
                 Spacer()
                 TextField("Room name (optional)", text: $roomName).textFieldStyle(.roundedBorder).frame(maxWidth: 190)
                 Button("Save room") { if let link { hub.save(name: roomName, link: link); roomName = ""; input = "" } }.disabled(link == nil)
@@ -303,7 +373,7 @@ struct Dashboard: View {
                         Text([e.calendar, e.link?.provider.rawValue].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let link = e.link { JoinButtons(link: link) }
+                    if let link = e.link { JoinButtons(link: link, title: e.title) }
                 }.padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
             }
         }
@@ -313,13 +383,18 @@ struct JoinButtons: View {
     @EnvironmentObject private var hub: Hub
     @Environment(\.openWindow) private var openWindow
     let link: MeetingLink
+    var title: String = ""
     var body: some View {
         HStack(spacing: 6) {
-            Button { hub.launch(link) } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
+            Button { hub.launch(link, title: title) } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
             Menu {
-                Button("Open in Chrome") { hub.launch(link, browser: "com.google.Chrome") }
-                Button("Open in Safari") { hub.launch(link, browser: "com.apple.Safari") }
-                Button("Open in Edge") { hub.launch(link, browser: "com.microsoft.edgemac") }
+                Button("Dedicated Chrome window") { hub.launch(link, title: title, mode: .chromeWindow) }
+                Button("Dedicated Edge window") { hub.launch(link, title: title, mode: .edgeWindow) }
+                Divider()
+                Button("Default browser or app") { hub.launch(link, title: title, mode: .system) }
+                Button("Open in Chrome") { hub.launch(link, title: title, mode: .chrome) }
+                Button("Open in Safari") { hub.launch(link, title: title, mode: .safari) }
+                Button("Open in Edge") { hub.launch(link, title: title, mode: .edge) }
                 Divider()
                 Button("Try in-app browser (experimental)") { openWindow(value: BrowserRoom(link: link)); NSApp.activate(ignoringOtherApps: true) }
             } label: { Image(systemName: "macwindow") }.help("Choose how to join")
@@ -336,11 +411,12 @@ struct MenuPanel: View {
             if let next = hub.next, let link = next.link {
                 Text(hub.countdown(next)).font(.caption.bold()).foregroundStyle(.indigo)
                 Text(next.title).font(.headline)
-                JoinButtons(link: link)
+                JoinButtons(link: link, title: next.title)
             } else { Text("No upcoming meeting links").foregroundStyle(.secondary) }
             Divider()
             Button("Open dashboard") { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
             Button("Refresh calendar") { hub.refresh() }
+            if let error = hub.error { Text(error).font(.caption).foregroundStyle(.secondary) }
             Button("Quit MeetHub") { NSApp.terminate(nil) }
         }.padding(16).frame(width: 290)
     }
@@ -358,7 +434,9 @@ struct BrowserView: View {
                 Text(room.link.url.host ?? "").font(.caption).foregroundStyle(.secondary)
                 Button("Reload") { loadError = nil; reloadID = UUID() }
                 Menu("Open externally") {
-                    Button("Default browser or app") { hub.launch(room.link) }
+                    Button("Dedicated Chrome window") { hub.launch(room.link, mode: .chromeWindow) }
+                    Button("Dedicated Edge window") { hub.launch(room.link, mode: .edgeWindow) }
+                    Button("Default browser or app") { hub.launch(room.link, mode: .system) }
                     Button("Chrome") { hub.launch(room.link, browser: "com.google.Chrome") }
                     Button("Safari") { hub.launch(room.link, browser: "com.apple.Safari") }
                     Button("Edge") { hub.launch(room.link, browser: "com.microsoft.edgemac") }
