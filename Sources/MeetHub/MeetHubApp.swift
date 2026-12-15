@@ -140,32 +140,48 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
     func setPreference(_ mode: JoinMode, for provider: Provider) {
         joinPreferences[provider.rawValue] = mode.rawValue
     }
-    func launch(_ link: MeetingLink, title: String = "", mode: JoinMode? = nil) {
-        guard MeetingLink(url: link.url) != nil else { error = "Invalid HTTPS meeting link."; return }
+    // Resolve the selected browser, never the default HTTPS handler.
+    private func browserApplication(_ identifier: String) -> URL? {
         let workspace = NSWorkspace.shared
+        let names = ["com.google.Chrome": "Google Chrome.app", "com.microsoft.edgemac": "Microsoft Edge.app", "com.apple.Safari": "Safari.app"]
+        var candidates: [URL] = []
+        if let url = workspace.urlForApplication(withBundleIdentifier: identifier) { candidates.append(url) }
+        candidates += NSRunningApplication.runningApplications(withBundleIdentifier: identifier).compactMap(\.bundleURL)
+        if let name = names[identifier] {
+            candidates += [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"), URL(fileURLWithPath: "/System/Applications")].map { $0.appendingPathComponent(name) }
+        }
+        return candidates.first { url in
+            guard let bundle = Bundle(url: url), bundle.bundleIdentifier == identifier,
+                  let executable = bundle.executableURL else { return false }
+            return FileManager.default.isExecutableFile(atPath: executable.path)
+        }
+    }
+    func browserAvailable(_ mode: JoinMode) -> Bool {
+        guard let identifier = mode.bundleIdentifier else { return true }
+        return browserApplication(identifier) != nil
+    }
+    func launch(_ link: MeetingLink, title: String = "", mode: JoinMode? = nil) {
+        error = nil
+        guard MeetingLink(url: link.url) != nil else { error = "Invalid HTTPS meeting link."; return }
         let available = Set(JoinMode.allCases.compactMap { choice in
-            choice.bundleIdentifier.flatMap { workspace.urlForApplication(withBundleIdentifier: $0) != nil ? $0 : nil }
+            choice.bundleIdentifier.flatMap { browserApplication($0) != nil ? $0 : nil }
         })
         let preferred = mode ?? preference(for: link.provider)
         let resolved = preferred.resolved(for: link.provider, available: available)
-        if resolved != preferred && preferred != .automatic {
-            error = "Preferred browser is unavailable. Opening with your default app."
-        }
         if resolved == .system {
-            if workspace.open(link.url) { recordLaunch(link, title: title, mode: resolved) }
+            if NSWorkspace.shared.open(link.url) { recordLaunch(link, title: title, mode: resolved) }
             else { error = "Unable to open the meeting link." }
             return
         }
-        guard let bundle = resolved.bundleIdentifier, let appURL = workspace.urlForApplication(withBundleIdentifier: bundle) else {
-            error = "Preferred browser is unavailable. Opening with your default app."
-            launch(link, title: title, mode: .system)
+        guard let bundle = resolved.bundleIdentifier, let appURL = browserApplication(bundle) else {
+            error = "\(resolved.label) is unavailable. Install the selected browser or choose another option in the join menu. Your default browser was not opened."
             return
         }
         if resolved.isDedicated {
             guard let executable = Bundle(url: appURL)?.executableURL,
                   let args = resolved.arguments(for: link.url) else {
-                error = "Could not locate browser executable. Opening with your default app."
-                launch(link, title: title, mode: .system)
+                openSelectedBrowser(link, title: title, mode: resolved.normalBrowser, appURL: appURL,
+                                    notice: "Dedicated window unavailable. Opening the selected browser normally.")
                 return
             }
             let process = Process()
@@ -173,21 +189,36 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
             process.arguments = args
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
+            process.terminationHandler = { [weak self] result in
+                let failed = result.terminationReason != .exit || result.terminationStatus != 0
+                if failed {
+                    Task { @MainActor [weak self] in
+                        self?.openSelectedBrowser(link, title: title, mode: resolved.normalBrowser, appURL: appURL,
+                                                  notice: "Dedicated window failed. Opening the selected browser normally.", logLaunch: false)
+                    }
+                }
+            }
             do {
                 try process.run()
                 recordLaunch(link, title: title, mode: resolved)
             } catch {
-                self.error = "Could not start dedicated window. Opening with your default app."
-                launch(link, title: title, mode: .system)
+                openSelectedBrowser(link, title: title, mode: resolved.normalBrowser, appURL: appURL,
+                                    notice: "Dedicated window failed to start. Opening the selected browser normally.")
             }
             return
         }
-        workspace.open([link.url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, failure in
+        openSelectedBrowser(link, title: title, mode: resolved, appURL: appURL)
+    }
+    private func openSelectedBrowser(_ link: MeetingLink, title: String, mode: JoinMode, appURL: URL,
+                                     notice: String? = nil, logLaunch: Bool = true) {
+        if let notice { error = notice }
+        NSWorkspace.shared.open([link.url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { running, failure in
             Task { @MainActor in
-                if failure != nil {
-                    self.error = "Could not open selected browser. Opening with your default app."
-                    self.launch(link, title: title, mode: .system)
-                } else { self.recordLaunch(link, title: title, mode: resolved) }
+                if failure != nil || running?.bundleIdentifier != mode.bundleIdentifier {
+                    self.error = "Could not open \(mode.label). Choose a different browser explicitly. Your default browser was not opened."
+                } else if logLaunch {
+                    self.recordLaunch(link, title: title, mode: mode)
+                }
             }
         }
     }

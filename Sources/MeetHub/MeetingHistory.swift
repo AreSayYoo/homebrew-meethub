@@ -54,7 +54,11 @@ struct JoinPreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Meeting launch preferences").font(.title2.bold())
-            Text("Automatic uses a dedicated Chrome or Edge window for Google Meet and Teams if installed, and your default app for other providers. Dedicated windows use your existing browser profile and normal browser security.").font(.caption).foregroundStyle(.secondary)
+            Text("Automatic uses a dedicated Chrome or Edge window for Google Meet and Teams if installed, and your default app for other providers. Explicit browser selections never fall back to your default browser. Dedicated windows use your existing browser profile and normal browser security.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Label(hub.browserAvailable(.chrome) ? "Chrome detected" : "Chrome not detected", systemImage: hub.browserAvailable(.chrome) ? "checkmark.circle" : "exclamationmark.circle")
+                Label(hub.browserAvailable(.edge) ? "Edge detected" : "Edge not detected", systemImage: hub.browserAvailable(.edge) ? "checkmark.circle" : "exclamationmark.circle")
+            }.font(.caption).foregroundStyle(.secondary)
             ForEach(Provider.allCases, id: \.self) { provider in
                 Picker(provider.rawValue, selection: Binding(get: { hub.preference(for: provider) }, set: { hub.setPreference($0, for: provider) })) {
                     ForEach(JoinMode.allCases, id: \.self) { Text($0.label).tag($0) }

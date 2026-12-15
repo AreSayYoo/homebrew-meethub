@@ -12,7 +12,10 @@ final class JoinModeTests: XCTestCase {
         XCTAssertEqual(JoinMode.automatic.resolved(for: .meet, available: []), .system)
     }
     func testPreferenceFallbackAndSafeArguments() {
-        XCTAssertEqual(JoinMode.chromeWindow.resolved(for: .zoom, available: []), .system)
+        XCTAssertEqual(JoinMode.chromeWindow.resolved(for: .zoom, available: []), .chromeWindow)
+        XCTAssertEqual(JoinMode.edge.resolved(for: .teams, available: []), .edge)
+        XCTAssertEqual(JoinMode.chromeWindow.normalBrowser, .chrome)
+        XCTAssertEqual(JoinMode.edgeWindow.normalBrowser, .edge)
         XCTAssertEqual(JoinMode.safari.resolved(for: .meet, available: ["com.apple.Safari"]), .safari)
         let url = URL(string: "https://meet.google.com/abc-defg-hij?test=a%3Bb")!
         XCTAssertEqual(JoinMode.chromeWindow.arguments(for: url), ["--app=" + url.absoluteString])

@@ -30,8 +30,15 @@ public enum JoinMode: String, Codable, CaseIterable {
             }
             return .system
         }
-        if let id = bundleIdentifier, !available.contains(id) { return .system }
+        // Explicit browser selections must never resolve to the system default.
         return self
+    }
+    public var normalBrowser: JoinMode {
+        switch self {
+        case .chromeWindow: return .chrome
+        case .edgeWindow: return .edge
+        default: return self
+        }
     }
     public func arguments(for url: URL) -> [String]? {
         guard isDedicated, MeetingLink(url: url) != nil else { return nil }
