@@ -36,10 +36,10 @@ cmake -S "$ROOT" -B "$WORK/build" -G Xcode -DPROJECT_ARCH=arm64 -DUSE_SANDBOX=ON
 cmake --build "$WORK/build" --config Release --target cefsimple
 SOURCE="$(find "$WORK/build" -type d -name cefsimple.app -print -quit)"
 [[ -n "$SOURCE" && -d "$SOURCE/Contents/Frameworks/Chromium Embedded Framework.framework" ]]
-DEST="$APP/Contents/Helpers/MeetHub Chromium.app"
+DEST="$APP/Contents/Helpers/cefsimple.app"
 mkdir -p "$APP/Contents/Helpers"
 /usr/bin/ditto "$SOURCE" "$DEST"
-# Use a unique application identity while retaining upstream executable/helper names.
+# Keep the upstream bundle/executable/helper names aligned; set a unique display name and identity.
 python3 - "$DEST" <<'PY'
 import pathlib, plistlib, sys
 app = pathlib.Path(sys.argv[1])

@@ -5,7 +5,7 @@ import MeetHubCore
 
 @MainActor enum ChromiumHost {
     static var bundleURL: URL? {
-        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/MeetHub Chromium.app", isDirectory: true)
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cefsimple.app", isDirectory: true)
         guard let bundle = Bundle(url: url), bundle.bundleIdentifier == "local.meethub.chromium",
               let executable = bundle.executableURL,
               FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
@@ -30,8 +30,15 @@ import MeetHubCore
             onError("Could not create the private Chromium profile.")
             return
         }
-        guard let arguments = ChromiumLaunch.arguments(url: link.url, profile: profile) else {
-            onError("Invalid HTTPS meeting URL.")
+        guard let arguments = ChromiumLaunch.arguments(url: link.url, profile: profile, hostBundle: bundleURL) else {
+            onError("Invalid Chromium launch configuration.")
+            return
+        }
+        let framework = bundleURL.appendingPathComponent("Contents/Frameworks/Chromium Embedded Framework.framework")
+        let helper = bundleURL.appendingPathComponent("Contents/Frameworks/cefsimple Helper.app/Contents/MacOS/cefsimple Helper")
+        guard FileManager.default.fileExists(atPath: framework.path),
+              FileManager.default.isExecutableFile(atPath: helper.path) else {
+            onError("Chromium framework or helper is missing from the installed app.")
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()

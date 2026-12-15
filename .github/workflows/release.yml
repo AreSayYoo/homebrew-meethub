@@ -31,7 +31,7 @@ jobs:
           command -v cmake >/dev/null || brew install cmake
           swift test
           bash build.sh
-          test -d 'dist/MeetHub.app/Contents/Helpers/MeetHub Chromium.app/Contents/Frameworks/Chromium Embedded Framework.framework'
+          test -d 'dist/MeetHub.app/Contents/Helpers/cefsimple.app/Contents/Frameworks/Chromium Embedded Framework.framework'
       - name: Publish and update Homebrew
         env:
           GH_TOKEN: ${{ github.token }}
