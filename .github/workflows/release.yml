@@ -1,0 +1,76 @@
+name: Release MeetHub
+on:
+  push:
+    branches: [main]
+    paths:
+      - Info.plist
+      - Sources/**
+      - Tests/**
+      - Package.swift
+      - build.sh
+      - .github/workflows/release.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: meethub-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build
+        env:
+          MEETHUB_NO_OPEN: "1"
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          swift test
+          bash build.sh
+      - name: Publish and update Homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          asset="dist/MeetHub-arm64.zip"
+          /usr/bin/ditto -c -k --keepParent dist/MeetHub.app "$asset"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            mkdir -p existing
+            gh release download "$tag" --pattern MeetHub-arm64.zip --dir existing
+            checksum="$(shasum -a 256 existing/MeetHub-arm64.zip | awk '{print $1}')"
+          else
+            checksum="$(shasum -a 256 "$asset" | awk '{print $1}')"
+            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title "MeetHub $version" --notes "Apple Silicon macOS build. Ad-hoc signed; not notarized."
+          fi
+          git fetch origin main
+          if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+            echo "Main changed during build; refusing to overwrite a newer cask."
+            exit 1
+          fi
+          mkdir -p Casks
+          cat > Casks/meethub.rb <<CASK
+          cask "meethub" do
+            version "$version"
+            sha256 "$checksum"
+
+            url "https://github.com/AreSayYoo/homebrew-meethub/releases/download/v#{version}/MeetHub-arm64.zip"
+            name "MeetHub"
+            desc "Personal calendar and meeting launcher"
+            homepage "https://github.com/AreSayYoo/homebrew-meethub"
+
+            depends_on macos: ">= :sonoma"
+            depends_on arch: :arm64
+            app "MeetHub.app"
+          end
+          CASK
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/meethub.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Homebrew cask to $version"
+            git push origin HEAD:main
+          fi
