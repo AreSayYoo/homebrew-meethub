@@ -27,8 +27,13 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
 
 @MainActor final class Hub: ObservableObject {
     private let store = EKEventStore()
+    private let reminders = ReminderScheduler()
     private var subscriptions = Set<AnyCancellable>()
     @Published var events: [AgendaEvent] = []
+    @Published var gridEvents: [AgendaEvent] = []
+    @Published var reminderStatus = "Reminders off"
+    @Published var reminderMinutes = UserDefaults.standard.integer(forKey: "reminderMinutes") { didSet { UserDefaults.standard.set(reminderMinutes, forKey: "reminderMinutes"); refresh() } }
+    @Published var showReminderTitles = UserDefaults.standard.bool(forKey: "showReminderTitles") { didSet { UserDefaults.standard.set(showReminderTitles, forKey: "showReminderTitles"); refresh() } }
     @Published var upcoming: [AgendaEvent] = []
     @Published var rooms: [SavedRoom] = []
     @Published var day = Calendar.current.startOfDay(for: Date()) { didSet { refresh() } }
@@ -56,14 +61,41 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
     }
     func refresh() {
         status = EKEventStore.authorizationStatus(for: .event)
-        guard status == .fullAccess else { events = []; upcoming = []; return }
+        guard status == .fullAccess else { events = []; gridEvents = []; upcoming = []; syncReminders(); return }
         let cal = Calendar.current
         let start = cal.startOfDay(for: day)
         let end = cal.date(byAdding: .day, value: 1, to: start)!
-        events = fetch(start, end)
+        let grid = CalendarPlanning.monthGrid(containing: day, calendar: cal)
+        let week = CalendarPlanning.week(containing: day, calendar: cal)
+        let visibleDates = grid + week
+        if let first = visibleDates.min(), let last = visibleDates.max(),
+           let gridEnd = cal.date(byAdding: .day, value: 1, to: last) {
+            gridEvents = fetch(first, gridEnd)
+        } else { gridEvents = fetch(start, end) }
+        events = gridEvents.filter { CalendarPlanning.overlaps(day: start, start: $0.start, end: $0.end, calendar: cal) }
         let today = cal.startOfDay(for: Date())
         upcoming = fetch(today, cal.date(byAdding: .day, value: 7, to: today)!)
             .filter { !$0.allDay && $0.link != nil && $0.end > now }
+        syncReminders()
+    }
+    private func syncReminders() {
+        reminders.update(events: upcoming, minutes: reminderMinutes, showTitles: showReminderTitles, now: now) { [weak self] status in
+            self?.reminderStatus = status
+        }
+    }
+    func enableReminders() async {
+        do {
+            if try await reminders.authorize() {
+                if reminderMinutes == 0 { reminderMinutes = 5 } else { refresh() }
+            } else { reminderStatus = "Notifications denied. Enable them in System Settings." }
+        } catch { reminderStatus = error.localizedDescription }
+    }
+    var todayEvents: [AgendaEvent] {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: now)
+        guard status == .fullAccess, let end = cal.date(byAdding: .day, value: 1, to: start) else { return [] }
+        if cal.isDate(day, inSameDayAs: start) { return events }
+        return fetch(start, end)
     }
     private func fetch(_ start: Date, _ end: Date) -> [AgendaEvent] {
         store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
@@ -97,6 +129,15 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
     }
     func launch(_ link: MeetingLink) {
         if !NSWorkspace.shared.open(link.url) { error = "Unable to open the meeting link." }
+    }
+    func launch(_ link: MeetingLink, browser: String) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser) else {
+            error = "That browser is not installed. Use the default Join button instead."
+            return
+        }
+        NSWorkspace.shared.open([link.url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, failure in
+            if failure != nil { Task { @MainActor in self.error = "Unable to open the selected browser." } }
+        }
     }
 }
 
@@ -162,11 +203,10 @@ struct Dashboard: View {
                         if hub.status != .fullAccess { permission }
                         if let event = hub.next { nextCard(event) }
                         quickJoin
-                        agenda(title: "Today's agenda", items: hub.events, dateControl: false)
-                            .onAppear { hub.day = Calendar.current.startOfDay(for: Date()) }
+                        agenda(title: "Today's agenda", items: hub.todayEvents, dateControl: false)
                     case .calendar:
                         if hub.status != .fullAccess { permission }
-                        agenda(title: "Daily agenda", items: hub.events, dateControl: true)
+                        CalendarWorkspace()
                     case .saved:
                         quickJoin
                         Text("Saved meeting rooms").font(.title2.bold())
@@ -182,6 +222,18 @@ struct Dashboard: View {
                         }
                     case .settings:
                         permission
+                        Text("Meeting reminders").font(.title2.bold())
+                        VStack(alignment: .leading, spacing: 10) {
+                            Picker("Remind me before meetings", selection: $hub.reminderMinutes) {
+                                Text("Off").tag(0)
+                                ForEach([1, 5, 10, 15, 30], id: \.self) { value in Text("\(value) minutes").tag(value) }
+                            }
+                            Toggle("Include meeting titles in notifications", isOn: $hub.showReminderTitles)
+                            Button("Allow notifications") { Task { await hub.enableReminders() } }
+                            Text(hub.reminderStatus).font(.caption).foregroundStyle(.secondary)
+                            Text("Reminders are scheduled for up to 32 linked meetings within the next seven days. Keep MeetHub running to pick up changes. Titles are hidden by default.").font(.caption).foregroundStyle(.secondary)
+                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
                         Text("Privacy").font(.title2.bold())
                         Text("Calendar events are read from macOS and never uploaded or modified. Saved links are stored locally and may contain meeting passcodes. The experimental browser uses a temporary browsing session.").foregroundStyle(.secondary)
                         Button("Open Calendar settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!) }
@@ -264,7 +316,13 @@ struct JoinButtons: View {
     var body: some View {
         HStack(spacing: 6) {
             Button { hub.launch(link) } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
-            Button { openWindow(value: BrowserRoom(link: link)); NSApp.activate(ignoringOtherApps: true) } label: { Image(systemName: "macwindow") }.help("Try experimental in-app browser")
+            Menu {
+                Button("Open in Chrome") { hub.launch(link, browser: "com.google.Chrome") }
+                Button("Open in Safari") { hub.launch(link, browser: "com.apple.Safari") }
+                Button("Open in Edge") { hub.launch(link, browser: "com.microsoft.edgemac") }
+                Divider()
+                Button("Try in-app browser (experimental)") { openWindow(value: BrowserRoom(link: link)); NSApp.activate(ignoringOtherApps: true) }
+            } label: { Image(systemName: "macwindow") }.help("Choose how to join")
             Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(link.url.absoluteString, forType: .string) } label: { Image(systemName: "doc.on.doc") }.help("Copy meeting link")
         }.controlSize(.small)
     }
@@ -290,22 +348,36 @@ struct MenuPanel: View {
 struct BrowserView: View {
     @EnvironmentObject private var hub: Hub
     let room: BrowserRoom
+    @State private var loadError: String?
+    @State private var reloadID = UUID()
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Label("Experimental browser", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 Spacer()
                 Text(room.link.url.host ?? "").font(.caption).foregroundStyle(.secondary)
-                Button("Open externally") { hub.launch(room.link) }
+                Button("Reload") { loadError = nil; reloadID = UUID() }
+                Menu("Open externally") {
+                    Button("Default browser or app") { hub.launch(room.link) }
+                    Button("Chrome") { hub.launch(room.link, browser: "com.google.Chrome") }
+                    Button("Safari") { hub.launch(room.link, browser: "com.apple.Safari") }
+                    Button("Edge") { hub.launch(room.link, browser: "com.microsoft.edgemac") }
+                }
             }.padding(12)
             Divider()
-            MeetingWebView(url: room.link.url)
+            Text("Some providers block embedded sign-in or calls. For a reliable meeting, open in a supported browser or native app.")
+                .font(.caption).foregroundStyle(.secondary).padding(8)
+            if let loadError {
+                Text(loadError).font(.caption).foregroundStyle(.red).padding(8)
+            }
+            MeetingWebView(url: room.link.url, onError: { loadError = $0 }).id(reloadID)
         }.frame(minWidth: 650, minHeight: 400)
     }
 }
 struct MeetingWebView: NSViewRepresentable {
     let url: URL
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    let onError: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onError: onError) }
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -317,12 +389,23 @@ struct MeetingWebView: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {}
     final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
+        let onError: (String) -> Void
+        init(onError: @escaping (String) -> Void) { self.onError = onError }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error) }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onError("Browser process stopped. Reload or open externally.") }
+        private func report(_ error: Error) {
+            let code = (error as NSError).code
+            if code != NSURLErrorCancelled { onError("Page could not load (error \(code)). Try opening externally.") }
+        }
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
             decisionHandler(.prompt)
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let scheme = navigationAction.request.url?.scheme?.lowercased()
-            decisionHandler(scheme == "https" || scheme == "about" ? .allow : .cancel)
+            let allowed = scheme == "https" || scheme == "about"
+            if !allowed { onError("This page tried to open an external application or unsupported link. Use Open externally.") }
+            decisionHandler(allowed ? .allow : .cancel)
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if navigationAction.targetFrame == nil, navigationAction.request.url?.scheme == "https" { webView.load(navigationAction.request) }

@@ -1,4 +1,4 @@
-# MeetHub 0.1
+# MeetHub 0.2
 
 A native SwiftUI meeting launcher for macOS 14+. No external dependencies, API keys or backend.
 
@@ -12,12 +12,13 @@ A native SwiftUI meeting launcher for macOS 14+. No external dependencies, API k
 
 ## Features
 
-- Overview, daily agenda, date navigation and upcoming-meeting countdown.
+- Overview, daily/weekly/monthly calendar, clickable dates, event counts, date navigation and upcoming-meeting countdown.
+- Optional meeting reminders (1, 5, 10, 15, or 30 minutes before a linked meeting). Enable notifications in Settings; titles hidden by default. Reminders cover the next seven days, up to 32 requests; keep the app running to refresh the schedule.
 - Menu bar quick access; calendar changes and periodic refresh.
 - Extracts recognizable HTTPS meeting links from event location, notes and URL fields. Unrecognized links are accepted through Quick Join or the explicit event URL field. Some invite formats, link wrappers and private provider metadata may not be detected.
 - Default Join action hands the URL to macOS; depending on provider and system configuration, opens a native app or default browser (e.g. Dia). No claim of universal provider compatibility.
 - Paste a link manually, save a room, copy or delete it. Only HTTPS URLs are accepted.
-- Experimental browser uses WKWebView and a nonpersistent website data store. Provider sign-in, popups, screen sharing and calling may fail; choose Open externally instead. Camera/microphone requests prompt the user. No recording.
+- Experimental browser uses WKWebView and a nonpersistent website data store. Provider sign-in, popups, screen sharing and calling may fail; choose Open externally or Chrome, Safari or Edge from the join menu. The experimental browser offers reload and navigation error reporting. Camera/microphone requests prompt the user. No recording.
 
 ## Privacy
 
@@ -25,16 +26,20 @@ No telemetry or uploads by MeetHub itself. Meeting providers receive normal netw
 
 ## Development
 
-Open `Package.swift` in Xcode or the folder in your preferred editor. Build using the script for a proper app bundle and macOS permission prompts. `swift test` exercises the portable link parser. The local ad-hoc signature is not a distribution signature; permissions may need to be reapproved after rebuilding. This starter intentionally does not use App Sandbox and is not notarized. Native macOS UI, permissions and provider call flows need testing on a Mac.
+Open `Package.swift` in Xcode or the folder in your preferred editor. Build using the script for a proper app bundle and macOS permission prompts. `swift test` exercises the portable link parser and calendar/reminder date calculations. The local ad-hoc signature is not a distribution signature; permissions may need to be reapproved after rebuilding. This starter intentionally does not use App Sandbox and is not notarized. Native macOS UI, permissions and provider call flows need testing on a Mac.
 
 - `Sources/MeetHub/MeetHubApp.swift`: dashboard, EventKit, menu bar, experimental WebKit browser.
 - `Sources/MeetHubCore/MeetingLink.swift`: provider detection and link extraction.
 - `Tests/MeetHubTests`: parser tests.
 
-Future work: notifications, calendar filtering, multi-day calendar grid, Keychain-backed saved links, provider-specific join options, and calendar creation/editing if desired.
+Future work: calendar filtering, Keychain-backed saved links, provider-specific join options, and calendar creation/editing if desired.
 
 ## Publish to GitHub and Homebrew
 
 This project doubles as a Homebrew tap (`homebrew-meethub`). On your Mac, install GitHub CLI (`brew install gh`), authenticate (`gh auth login`), and run `gh auth setup-git`. Then run `bash publish.sh --public` from this folder. The flag explicitly authorizes public source and app distribution. The script tests and builds on your Mac, creates a release archive and checksum, commits source and the cask, creates/pushes the repository and publishes the release. It does not upload calendar data or saved rooms. It builds only for the architecture of the publishing Mac. Configure Git author name/email if needed. No existing unrelated repository is overwritten. If publication stops after repository creation, check the remote and release status before retrying.
 
 Install using `brew install --cask YOUR_GITHUB_USERNAME/meethub/meethub`. The build is ad-hoc signed, not notarized. macOS may require you to explicitly approve opening your own build via System Settings > Privacy & Security. No security protections are disabled by the script. To publish a new version, increment the app version in Info.plist, commit intended changes and rerun the publishing script. Do not change a published release archive in place.
+
+## Upgrade from 0.1
+
+Once the v0.2 release is published, use `brew update` and `brew upgrade --cask meethub`. The bundle identifier and local room storage have not changed.
