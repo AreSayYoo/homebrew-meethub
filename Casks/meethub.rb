@@ -1,6 +1,6 @@
 cask "meethub" do
-  version "0.1.0"
-  sha256 "2dcedf45afe975d4a5b443cd4fe361c8b80df908e8d5edb1e908b0a7c9fd90d7"
+  version "0.2.0"
+  sha256 "fab3a1834d522faccfdcae74f359d3236faad40ecdd408c3ca6c8d14dae555cd"
 
   url "https://github.com/AreSayYoo/homebrew-meethub/releases/download/v#{version}/MeetHub-arm64.zip"
   name "MeetHub"
@@ -9,6 +9,5 @@ cask "meethub" do
 
   depends_on macos: ">= :sonoma"
   depends_on arch: :arm64
-
   app "MeetHub.app"
 end
