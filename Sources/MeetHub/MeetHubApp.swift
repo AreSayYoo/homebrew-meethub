@@ -156,6 +156,15 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
             return FileManager.default.isExecutableFile(atPath: executable.path)
         }
     }
+    var chromiumAvailable: Bool {
+        ChromiumHost.bundleURL != nil
+    }
+    func launchChromium(_ link: MeetingLink) {
+        error = nil
+        ChromiumHost.launch(link) { [weak self] failure in
+            self?.error = failure
+        }
+    }
     func browserAvailable(_ mode: JoinMode) -> Bool {
         guard let identifier = mode.bundleIdentifier else { return true }
         return browserApplication(identifier) != nil
@@ -419,6 +428,9 @@ struct JoinButtons: View {
         HStack(spacing: 6) {
             Button { hub.launch(link, title: title) } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
             Menu {
+                Button("Join in MeetHub Chromium (experimental)") { hub.launchChromium(link) }
+                    .disabled(!hub.chromiumAvailable)
+                Divider()
                 Button("Dedicated Chrome window") { hub.launch(link, title: title, mode: .chromeWindow) }
                 Button("Dedicated Edge window") { hub.launch(link, title: title, mode: .edgeWindow) }
                 Divider()
@@ -464,6 +476,8 @@ struct BrowserView: View {
                 Spacer()
                 Text(room.link.url.host ?? "").font(.caption).foregroundStyle(.secondary)
                 Button("Reload") { loadError = nil; reloadID = UUID() }
+                Button("Try MeetHub Chromium") { hub.launchChromium(room.link) }
+                    .disabled(!hub.chromiumAvailable)
                 Menu("Open externally") {
                     Button("Dedicated Chrome window") { hub.launch(room.link, mode: .chromeWindow) }
                     Button("Dedicated Edge window") { hub.launch(room.link, mode: .edgeWindow) }

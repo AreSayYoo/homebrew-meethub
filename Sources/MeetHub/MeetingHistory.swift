@@ -54,6 +54,8 @@ struct JoinPreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Meeting launch preferences").font(.title2.bold())
+            Label(hub.chromiumAvailable ? "Bundled Chromium available (experimental)" : "Bundled Chromium not installed", systemImage: "globe")
+            Text("Choose Join in MeetHub Chromium from a meeting's join menu. This uses a browser engine bundled with MeetHub, not Chrome or Dia. The experimental host has its own profile; Google and other providers may reject sign-in or calls. One Chromium meeting window at a time.").font(.caption).foregroundStyle(.secondary)
             Text("Automatic uses a dedicated Chrome or Edge window for Google Meet and Teams if installed, and your default app for other providers. Explicit browser selections never fall back to your default browser. Dedicated windows use your existing browser profile and normal browser security.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Label(hub.browserAvailable(.chrome) ? "Chrome detected" : "Chrome not detected", systemImage: hub.browserAvailable(.chrome) ? "checkmark.circle" : "exclamationmark.circle")

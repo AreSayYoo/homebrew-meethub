@@ -8,6 +8,7 @@ on:
       - Tests/**
       - Package.swift
       - build.sh
+      - scripts/**
       - .github/workflows/release.yml
   workflow_dispatch:
 permissions:
@@ -23,11 +24,14 @@ jobs:
       - name: Test and build
         env:
           MEETHUB_NO_OPEN: "1"
+          MEETHUB_WITH_CEF: "1"
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          command -v cmake >/dev/null || brew install cmake
           swift test
           bash build.sh
+          test -d 'dist/MeetHub.app/Contents/Helpers/MeetHub Chromium.app/Contents/Frameworks/Chromium Embedded Framework.framework'
       - name: Publish and update Homebrew
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,7 +48,7 @@ jobs:
             checksum="$(shasum -a 256 existing/MeetHub-arm64.zip | awk '{print $1}')"
           else
             checksum="$(shasum -a 256 "$asset" | awk '{print $1}')"
-            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title "MeetHub $version" --notes "Apple Silicon macOS build. Ad-hoc signed; not notarized."
+            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title "MeetHub $version" --notes "Apple Silicon macOS build with experimental bundled CEF browser. Ad-hoc signed; not notarized."
           fi
           git fetch origin main
           if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then

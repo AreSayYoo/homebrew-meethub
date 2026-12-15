@@ -1,6 +1,6 @@
-# MeetHub 0.3
+# MeetHub 0.4
 
-A native SwiftUI meeting launcher for macOS 14+. No external dependencies, API keys or backend.
+A native SwiftUI meeting launcher for macOS 14+. No API keys or backend. The optional experimental Chromium build uses the official CEF distribution and CMake.
 
 ## Run on your Mac
 
@@ -49,3 +49,9 @@ GitHub Actions automatically runs tests, builds the Apple Silicon application, p
 
 ### 0.3.1
 Fixed silent default-browser fallback on explicit Chrome/Edge/Safari launches. Dedicated-window startup errors now attempt the same browser normally. Browser detection checks the registered application, running applications and standard installation locations, verifying the bundle identifier and executable. Live browser behavior still needs testing on macOS.
+
+## v0.4: Bundled Chromium experiment
+
+Choose **Join in MeetHub Chromium (experimental)** from a meeting's join menu. This is a CEF-powered window hosted by a nested MeetHub-owned app, not a Chrome/Dia launch and not yet a view within the SwiftUI dashboard. The host uses the sandbox-enabled upstream cefsimple native sample, pinned to CEF 158.0.6, and a separate persistent profile in ~/Library/Application Support/MeetHub/ChromiumProfile. Close its window before joining another meeting. The browser profile is not encrypted by MeetHub and is not shared with Dia; remove the profile while the host is closed to reset it. Links are passed as process arguments, which can be visible to local process inspection. Experimental launches are not recorded in meeting history. No user-agent spoofing, cookie imports or sandbox bypasses are used. Google sign-in, conferencing, permissions and screen sharing are not guaranteed; do not enter credentials if the provider rejects the browser. Use a supported external browser instead. Test first with a non-sensitive guest meeting. The app is ad-hoc signed and not notarized.
+
+The CI build downloads and verifies the pinned vendor archive, builds the native host with USE_SANDBOX=ON, and packages it inside MeetHub.app. CMake is required for local builds; set MEETHUB_WITH_CEF=0 to build only the SwiftUI app. The packaged app is significantly larger than earlier releases. Keep CEF patched before relying on it for regular browsing.
