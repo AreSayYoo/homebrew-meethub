@@ -28,6 +28,11 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
 @MainActor final class Hub: ObservableObject {
     private let store = EKEventStore()
     private let reminders = ReminderScheduler()
+    @Published var section: Section = .overview
+    @Published var activeMeeting: EmbeddedMeeting?
+    @Published var embeddedNotes = ""
+    @Published var embeddedEnding = false
+    private var embeddedHistoryID: UUID?
     let meetingLog = MeetingLog()
     @Published var joinPreferences: [String: String] = UserDefaults.standard.dictionary(forKey: "joinPreferences") as? [String: String] ?? [:] {
         didSet { UserDefaults.standard.set(joinPreferences, forKey: "joinPreferences") }
@@ -156,14 +161,39 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
             return FileManager.default.isExecutableFile(atPath: executable.path)
         }
     }
-    var chromiumAvailable: Bool {
-        ChromiumHost.bundleURL != nil
-    }
-    func launchChromium(_ link: MeetingLink) {
+    var chromiumAvailable: Bool { EmbeddedCEF.available }
+    func launchChromium(_ link: MeetingLink, title: String = "") {
         error = nil
-        ChromiumHost.launch(link) { [weak self] failure in
-            self?.error = failure
+        guard chromiumAvailable else { error = "Embedded Chromium is unavailable. Use an external browser."; return }
+        if let activeMeeting {
+            section = .meeting
+            if activeMeeting.link != link { error = "End the current embedded meeting before opening another." }
+            return
         }
+        guard MeetingLink(url: link.url) != nil else { error = "Invalid HTTPS meeting link."; return }
+        activeMeeting = EmbeddedMeeting(link: link, title: title.isEmpty ? link.provider.rawValue : title)
+        embeddedNotes = ""
+        embeddedEnding = false
+        embeddedHistoryID = nil
+        section = .meeting
+    }
+    func embeddedOpened() {
+        guard historyEnabled, embeddedHistoryID == nil, let meeting = activeMeeting else { return }
+        embeddedHistoryID = meetingLog.record(title: meeting.title, provider: meeting.link.provider, mode: .embeddedChromium)
+    }
+    func saveEmbeddedNotes() {
+        guard let meeting = activeMeeting else { return }
+        if embeddedHistoryID == nil {
+            embeddedHistoryID = meetingLog.record(title: meeting.title, provider: meeting.link.provider, mode: .embeddedChromium)
+        }
+        if let id = embeddedHistoryID { meetingLog.saveNotes(id: id, notes: embeddedNotes) }
+    }
+    func endEmbedded() { embeddedEnding = true; EmbeddedCEF.close() }
+    func embeddedClosed() {
+        activeMeeting = nil
+        embeddedEnding = false
+        embeddedNotes = ""
+        embeddedHistoryID = nil
     }
     func browserAvailable(_ mode: JoinMode) -> Bool {
         guard let identifier = mode.bundleIdentifier else { return true }
@@ -176,6 +206,10 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
             choice.bundleIdentifier.flatMap { browserApplication($0) != nil ? $0 : nil }
         })
         let preferred = mode ?? preference(for: link.provider)
+        if preferred == .embeddedChromium {
+            launchChromium(link, title: title)
+            return
+        }
         let resolved = preferred.resolved(for: link.provider, available: available)
         if resolved == .system {
             if NSWorkspace.shared.open(link.url) { recordLaunch(link, title: title, mode: resolved) }
@@ -241,10 +275,17 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
     }
 }
 
-@main @MainActor struct MeetHubApp: App {
+@main @MainActor struct MeetHubEntry {
+    static func main() {
+        EmbeddedCEF.prepare()
+        if CommandLine.arguments.contains("--meethub-cef-smoke-test") { exit(EmbeddedCEF.smokeTest()) }
+        MeetHubApp.main()
+    }
+}
+@MainActor struct MeetHubApp: App {
     @StateObject private var hub = Hub()
     var body: some Scene {
-        WindowGroup("MeetHub", id: "dashboard") {
+        Window("MeetHub", id: "dashboard") {
             Dashboard().environmentObject(hub).frame(minWidth: 780, minHeight: 520)
         }.defaultSize(width: 1000, height: 680)
         .commands {
@@ -267,15 +308,15 @@ struct BrowserRoom: Identifiable, Hashable, Codable {
 }
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", calendar = "Calendar", saved = "Saved rooms", history = "History", settings = "Settings"
+    case overview = "Overview", calendar = "Calendar", meeting = "Active meeting", saved = "Saved rooms", history = "History", settings = "Settings"
     var id: Self { self }
     var icon: String {
-        switch self { case .overview: return "rectangle.grid.1x2"; case .calendar: return "calendar"; case .saved: return "bookmark"; case .history: return "clock.arrow.circlepath"; case .settings: return "gearshape" }
+        switch self { case .overview: return "rectangle.grid.1x2"; case .calendar: return "calendar"; case .meeting: return "video"; case .saved: return "bookmark"; case .history: return "clock.arrow.circlepath"; case .settings: return "gearshape" }
     }
 }
 struct Dashboard: View {
     @EnvironmentObject private var hub: Hub
-    @State private var section: Section = .overview
+    private var section: Section { hub.section }
     @State private var input = ""
     @State private var roomName = ""
     var body: some View {
@@ -283,7 +324,7 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 16) {
                 Label("MeetHub", systemImage: "video.circle.fill").font(.title2.bold()).foregroundStyle(.indigo).padding(.horizontal, 12)
                 ForEach(Section.allCases) { s in
-                    Button { section = s } label: {
+                    Button { hub.section = s } label: {
                         Label(s.rawValue, systemImage: s.icon).frame(maxWidth: .infinity, alignment: .leading).padding(9)
                             .background(section == s ? Color.indigo.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain)
@@ -292,6 +333,7 @@ struct Dashboard: View {
                 Text("LOCAL WORKSPACE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 12)
             }.padding(12).navigationSplitViewColumnWidth(min: 160, ideal: 190)
         } detail: {
+            ZStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack {
@@ -327,6 +369,11 @@ struct Dashboard: View {
                                 Button(role: .destructive) { hub.remove(room.id) } label: { Image(systemName: "trash") }.help("Delete saved room")
                             }.padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
                         }
+                    case .meeting:
+                        if hub.activeMeeting == nil {
+                            Text("Choose Join inside MeetHub from a meeting or saved room.").foregroundStyle(.secondary)
+                            Button("Go to overview") { hub.section = .overview }
+                        }
                     case .history:
                         MeetingHistoryView(log: hub.meetingLog)
                     case .settings:
@@ -351,6 +398,17 @@ struct Dashboard: View {
                     }
                 }.padding(28)
             }.background(Color(nsColor: .windowBackgroundColor))
+                .opacity(section == .meeting && hub.activeMeeting != nil ? 0 : 1)
+                .allowsHitTesting(section != .meeting || hub.activeMeeting == nil)
+                .accessibilityHidden(section == .meeting && hub.activeMeeting != nil)
+            if let meeting = hub.activeMeeting {
+                EmbeddedMeetingPane(meeting: meeting, visible: section == .meeting)
+                    .id(meeting.id)
+                    .opacity(section == .meeting ? 1 : 0)
+                    .allowsHitTesting(section == .meeting)
+                    .accessibilityHidden(section != .meeting)
+            }
+            }
         }
     }
     private var permission: some View {
@@ -426,9 +484,17 @@ struct JoinButtons: View {
     var title: String = ""
     var body: some View {
         HStack(spacing: 6) {
-            Button { hub.launch(link, title: title) } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
+            Button {
+                hub.launch(link, title: title)
+                if hub.preference(for: link.provider) == .embeddedChromium {
+                    openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+                }
+            } label: { Label(link.provider == .other ? "Open link" : "Join", systemImage: "arrow.up.right.square") }.buttonStyle(.bordered)
             Menu {
-                Button("Join in MeetHub Chromium (experimental)") { hub.launchChromium(link) }
+                Button("Join inside MeetHub (experimental)") {
+                    hub.launchChromium(link, title: title)
+                    openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+                }
                     .disabled(!hub.chromiumAvailable)
                 Divider()
                 Button("Dedicated Chrome window") { hub.launch(link, title: title, mode: .chromeWindow) }
@@ -466,6 +532,7 @@ struct MenuPanel: View {
 }
 struct BrowserView: View {
     @EnvironmentObject private var hub: Hub
+    @Environment(\.openWindow) private var openWindow
     let room: BrowserRoom
     @State private var loadError: String?
     @State private var reloadID = UUID()
@@ -476,7 +543,10 @@ struct BrowserView: View {
                 Spacer()
                 Text(room.link.url.host ?? "").font(.caption).foregroundStyle(.secondary)
                 Button("Reload") { loadError = nil; reloadID = UUID() }
-                Button("Try MeetHub Chromium") { hub.launchChromium(room.link) }
+                Button("Join inside MeetHub") {
+                    hub.launchChromium(room.link)
+                    openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+                }
                     .disabled(!hub.chromiumAvailable)
                 Menu("Open externally") {
                     Button("Dedicated Chrome window") { hub.launch(room.link, mode: .chromeWindow) }

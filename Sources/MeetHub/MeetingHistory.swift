@@ -16,10 +16,13 @@ import MeetHubCore
         do { records = try JSONDecoder().decode([MeetingRecord].self, from: Data(contentsOf: storage)) }
         catch { readable = false; self.error = "History could not be read. The existing file has been preserved." }
     }
-    func record(title: String, provider: Provider, mode: JoinMode) {
-        guard readable else { return }
-        records.insert(MeetingRecord(title: title, provider: provider, mode: mode), at: 0)
+    @discardableResult
+    func record(title: String, provider: Provider, mode: JoinMode) -> UUID? {
+        guard readable else { return nil }
+        let record = MeetingRecord(title: title, provider: provider, mode: mode)
+        records.insert(record, at: 0)
         persist()
+        return record.id
     }
     func saveNotes(id: UUID, notes: String) {
         guard let index = records.firstIndex(where: { $0.id == id }), readable else { return }
@@ -54,8 +57,8 @@ struct JoinPreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Meeting launch preferences").font(.title2.bold())
-            Label(hub.chromiumAvailable ? "Bundled Chromium available (experimental)" : "Bundled Chromium not installed", systemImage: "globe")
-            Text("Choose Join in MeetHub Chromium from a meeting's join menu. This uses a browser engine bundled with MeetHub, not Chrome or Dia. The experimental host has its own profile; Google and other providers may reject sign-in or calls. One Chromium meeting window at a time.").font(.caption).foregroundStyle(.secondary)
+            Label(hub.chromiumAvailable ? "Integrated Chromium available (experimental)" : "Integrated Chromium unavailable", systemImage: "globe")
+            Text("Choose Join inside MeetHub from the join menu, or set it as a provider preference. One meeting at a time in the dashboard. Provider sign-in and screen sharing may be restricted. External browsers remain the default for this preview.").font(.caption).foregroundStyle(.secondary)
             Text("Automatic uses a dedicated Chrome or Edge window for Google Meet and Teams if installed, and your default app for other providers. Explicit browser selections never fall back to your default browser. Dedicated windows use your existing browser profile and normal browser security.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Label(hub.browserAvailable(.chrome) ? "Chrome detected" : "Chrome not detected", systemImage: hub.browserAvailable(.chrome) ? "checkmark.circle" : "exclamationmark.circle")

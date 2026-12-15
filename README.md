@@ -59,3 +59,9 @@ The CI build downloads and verifies the pinned vendor archive, builds the native
 ### 0.4.1: Chromium startup repair
 
 CEF defaults to the outermost application bundle when locating its main bundle, framework and subprocess executable. This update supplies explicit nested bundle paths, retains the upstream cefsimple.app file name while displaying MeetHub Chromium, and checks that the framework and helper exist. The sandbox remains enabled. Chromium error logs are written locally to ~/Library/Application Support/MeetHub/ChromiumProfile/chromium-startup.log; they may contain private URLs or other sensitive information, so redact before sharing. This addresses a suspected startup issue; local runtime validation is still required.
+
+## v0.5 experimental integrated workspace
+
+The new native CEF bridge embeds a browser as an AppKit child view in the SwiftUI dashboard. It uses the top-level app's Frameworks directory and a separate local EmbeddedChromiumProfile. Choose **Join inside MeetHub (experimental)** or select that launch mode per provider. External browsers remain the default for this preview. Switch sidebar sections without recreating the browser; closing the main window can end the call. One embedded meeting at a time. Notes are in memory until explicitly saved to local history. The provider page supplies its own controls. Popups and screen sharing are intentionally blocked in this preview; camera and microphone requests require a user prompt. Some providers may reject embedded sign-in. Do not try to bypass their restrictions. If the app has trouble launching, use MEETHUB_DISABLE_EMBEDDED=1 to skip the bridge.
+
+The feature branch runs a macOS CEF native-view smoke test (create, load about:blank, close, shut down) before promotion. No credentials or meeting URLs are used in CI. A successful smoke test does not prove real meeting compatibility. The existing v0.4.1 cask remains unchanged until the feature is promoted and release CI succeeds.

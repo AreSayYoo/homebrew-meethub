@@ -1,10 +1,11 @@
 import Foundation
 
 public enum JoinMode: String, Codable, CaseIterable {
-    case automatic, system, chromeWindow, edgeWindow, chrome, edge, safari
+    case automatic, system, chromeWindow, edgeWindow, chrome, edge, safari, embeddedChromium
     public var label: String {
         switch self {
         case .automatic: return "Automatic (recommended)"
+        case .embeddedChromium: return "Inside MeetHub (experimental)"
         case .system: return "Default browser or app"
         case .chromeWindow: return "Dedicated Chrome window"
         case .edgeWindow: return "Dedicated Edge window"

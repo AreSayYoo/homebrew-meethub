@@ -9,6 +9,7 @@ on:
       - Package.swift
       - build.sh
       - scripts/**
+      - native/**
       - .github/workflows/release.yml
   workflow_dispatch:
 permissions:
@@ -31,7 +32,8 @@ jobs:
           command -v cmake >/dev/null || brew install cmake
           swift test
           bash build.sh
-          test -d 'dist/MeetHub.app/Contents/Helpers/cefsimple.app/Contents/Frameworks/Chromium Embedded Framework.framework'
+          test -f dist/MeetHub.app/Contents/Frameworks/libMeetHubCEF.dylib
+          python3 -c 'import subprocess; subprocess.run(["dist/MeetHub.app/Contents/MacOS/MeetHub", "--meethub-cef-smoke-test"], check=True, timeout=100)'
       - name: Publish and update Homebrew
         env:
           GH_TOKEN: ${{ github.token }}
