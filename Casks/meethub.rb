@@ -1,6 +1,6 @@
 cask "meethub" do
-  version "0.3.0"
-  sha256 "1257f47fd19e965c8ea0abf06db5673ca7433c1c294b884adb995775b7e84f55"
+  version "0.3.1"
+  sha256 "65602ef9fab4d2119344425b3db6159411b1828d92dc5a940baa5c7908f38175"
 
   url "https://github.com/AreSayYoo/homebrew-meethub/releases/download/v#{version}/MeetHub-arm64.zip"
   name "MeetHub"
